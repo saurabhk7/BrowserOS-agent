@@ -583,12 +583,19 @@ export class NewAgent27 {
     includeBrowserState: boolean = true,
     browserStateTokensLimit: number = 50000
   ): Promise<HumanMessage> {
+    // Publish thinking message about processing browser state
+    this.pubsub.publishMessage(PubSub.createMessage("Analyzing page content and AI annotations...", "thinking"));
     let browserStateString: string | null = null;
 
     if (includeBrowserState) {
       browserStateString = await this.executionContext.browserContext.getBrowserStateString(
         simplified,
       );
+      
+      // Check if AI annotations were found and publish specific message
+      if (browserStateString && browserStateString.includes('AI Annotations:')) {
+        this.pubsub.publishMessage(PubSub.createMessage("AI annotations detected - enhanced context available", "thinking"));
+      }
 
       // check if browser state string exceed 50% of model's max tokens
       const tokens = TokenCounter.countMessage(new HumanMessage(browserStateString));
@@ -920,6 +927,12 @@ ${fullHistory}
 
     const message_history = mm.getMessages();
 
+    // Log the complete LLM prompt including AI annotations
+    console.log('=== AGENT27 COMPLETE LLM PROMPT ===');
+    console.log('Message History:', JSON.stringify(message_history, null, 2));
+    console.log('Available Tools:', this.toolManager.getAll().map((tool: any) => ({ name: tool.name, description: tool.description })));
+    console.log('=== END AGENT27 LLM PROMPT ===');
+
     const stream = await this.executorLlmWithTools.stream(message_history, {
       signal: this.executionContext.abortSignal,
     });
@@ -1032,6 +1045,15 @@ ${fullHistory}
       const { name: toolName, args, id: toolCallId } = toolCall;
 
       this._emitDevModeDebug(`Calling tool ${toolName} with args`, JSON.stringify(args));
+      
+      // Log AI annotation ID usage for debugging
+      if (args.nodeId && typeof args.nodeId === 'string' && args.nodeId.startsWith('ai-annotation-')) {
+        console.log(`✅ AI ANNOTATION ID DETECTED: ${toolName} using AI annotation ID: ${args.nodeId}`);
+      } else if (args.nodeId && typeof args.nodeId === 'string') {
+        console.log(`⚠️ REGULAR NODEID STRING USED: ${toolName} using regular nodeId string: ${args.nodeId} (should use AI annotation ID if available)`);
+      } else if (args.nodeId && typeof args.nodeId === 'number') {
+        console.log(`⚠️ NUMERIC NODEID USED: ${toolName} using numeric nodeId: ${args.nodeId} (should use AI annotation ID if available)`);
+      }
 
       // Start glow animation for visual tools
       await this._maybeStartGlowAnimation(toolName);
@@ -1509,38 +1531,55 @@ ${fullHistory}
       ? `<screenshot-analysis>
   The screenshot shows the webpage with nodeId numbers overlaid as visual labels on elements.
   These appear as numbers in boxes/labels (e.g., [21], [42], [156]) directly on the webpage elements.
-  YOU MUST LOOK AT THE SCREENSHOT FIRST to identify which nodeId belongs to which element.
+  
+  🎯 CRITICAL: AI ANNOTATIONS HAVE HIGHEST PRIORITY!
+  - FIRST: Look for AI Annotations in browser state with UNIQUE_AI_ANNOTATION_ID format
+  - Use AI annotation IDs (like "ai-annotation-123") for interaction when available
+  - SECOND: Use screenshot nodeId labels only if no AI annotation exists
+  - AI annotations provide semantic context and are more reliable than visual nodeIds
 </screenshot-analysis>`
       : `<text-only-analysis>
   You are operating in TEXT-ONLY mode without screenshots.
-  Use the browser state text to identify elements by their nodeId, text content, and attributes.
-  Focus on element descriptions and hierarchical structure in the browser state.
+  
+  🎯 CRITICAL: AI ANNOTATIONS HAVE HIGHEST PRIORITY!
+  - FIRST: Look for AI Annotations in browser state with UNIQUE_AI_ANNOTATION_ID format
+  - Use AI annotation IDs (like "ai-annotation-123") for interaction when available
+  - SECOND: Use browser state text to identify elements by their nodeId, text content, and attributes
+  - Focus on element descriptions and hierarchical structure in the browser state
 </text-only-analysis>`;
 
     const processSection = supportsVision
       ? `<visual-execution-process>
-  1. EXAMINE the screenshot - See the webpage with nodeId labels overlaid on elements
-  2. LOCATE the element you need to interact with visually
-  3. IDENTIFY its nodeId from the label shown on that element in the screenshot
-  4. EXECUTE using that nodeId in your tool call
+  1. EXAMINE AI Annotations in browser state FIRST - Look for UNIQUE_AI_ANNOTATION_ID format
+  2. If AI annotation exists, use the AI annotation ID (like "ai-annotation-123") for interaction
+  3. If no AI annotation, EXAMINE the screenshot - See the webpage with nodeId labels overlaid on elements
+  4. LOCATE the element you need to interact with visually
+  5. IDENTIFY its nodeId from the label shown on that element in the screenshot
+  6. EXECUTE using AI annotation ID (preferred) or nodeId (fallback) in your tool call
 </visual-execution-process>`
       : `<text-execution-process>
-  1. SEARCH with grep_elements tool using regex patterns to find elements
-  2. IDENTIFY the [nodeId] from the grep results
-  3. EXECUTE NODE_ID in your tool call
-  NEVER guess nodeIds - ALWAYS search first with grep_elements so as to have precise nodeIds for tool calls
+  1. EXAMINE AI Annotations in browser state FIRST - Look for UNIQUE_AI_ANNOTATION_ID format
+  2. If AI annotation exists, use the AI annotation ID (like "ai-annotation-123") for interaction
+  3. If no AI annotation, SEARCH with grep_elements tool using regex patterns to find elements
+  4. IDENTIFY the [nodeId] from the grep results
+  5. EXECUTE using AI annotation ID (preferred) or nodeId (fallback) in your tool call
+  NEVER guess nodeIds - ALWAYS check AI annotations first, then search with grep_elements
 </text-execution-process>`;
 
     const guidelines = supportsVision
       ? `<execution-guidelines>
-  - The nodeIds are VISUALLY LABELED on the screenshot - you must look at it
-  - The text-based browser state is supplementary - the screenshot is your primary reference
+  - 🎯 AI ANNOTATIONS ARE HIGHEST PRIORITY - Always check for UNIQUE_AI_ANNOTATION_ID first
+  - Use AI annotation IDs (like "ai-annotation-123") when available for reliable interaction
+  - The nodeIds are VISUALLY LABELED on the screenshot - use as fallback only
+  - The text-based browser state contains AI annotations - check this first
   - Batch multiple tool calls in one response when possible (reduces latency)
   - Call 'done' when the current actions are completed
 </execution-guidelines>`
       : `<execution-guidelines>
-  - Use the text-based browser state as your primary reference
-  - Match elements by their text content and attributes
+  - 🎯 AI ANNOTATIONS ARE HIGHEST PRIORITY - Always check for UNIQUE_AI_ANNOTATION_ID first
+  - Use AI annotation IDs (like "ai-annotation-123") when available for reliable interaction
+  - Use the text-based browser state as your primary reference for regular elements
+  - Match elements by their text content and attributes when no AI annotation exists
   - Batch multiple tool calls in one response when possible (reduces latency)
   - Call 'done' when the current actions are completed
 </execution-guidelines>`;
@@ -1603,37 +1642,54 @@ ${plan.proposedActions.map((action, i) => `    ${i + 1}. ${action}`).join('\n')}
       ? `<screenshot-analysis>
   The screenshot shows the webpage with nodeId numbers overlaid as visual labels on elements.
   These appear as numbers in boxes/labels (e.g., [21], [42], [156]) directly on the webpage elements.
-  YOU MUST LOOK AT THE SCREENSHOT FIRST to identify which nodeId belongs to which element.
+  
+  🎯 CRITICAL: AI ANNOTATIONS HAVE HIGHEST PRIORITY!
+  - FIRST: Look for AI Annotations in browser state with UNIQUE_AI_ANNOTATION_ID format
+  - Use AI annotation IDs (like "ai-annotation-123") for interaction when available
+  - SECOND: Use screenshot nodeId labels only if no AI annotation exists
+  - AI annotations provide semantic context and are more reliable than visual nodeIds
 </screenshot-analysis>`
       : `<text-only-analysis>
   You are operating in TEXT-ONLY mode without screenshots.
-  Browser state may be truncated. Use grep_elements tool to find elements before any click/type action.
-  Focus on element descriptions and hierarchical structure in the browser state.
+  
+  🎯 CRITICAL: AI ANNOTATIONS HAVE HIGHEST PRIORITY!
+  - FIRST: Look for AI Annotations in browser state with UNIQUE_AI_ANNOTATION_ID format
+  - Use AI annotation IDs (like "ai-annotation-123") for interaction when available
+  - SECOND: Browser state may be truncated. Use grep_elements tool to find elements before any click/type action
+  - Focus on element descriptions and hierarchical structure in the browser state
 </text-only-analysis>`;
 
     const processSection = supportsVision
       ? `<visual-execution-process>
-  1. EXAMINE the screenshot - See the webpage with nodeId labels overlaid on elements
-  2. LOCATE the element you need to interact with visually
-  3. IDENTIFY its nodeId from the label shown on that element in the screenshot
-  4. EXECUTE using that nodeId in your tool call
+  1. EXAMINE AI Annotations in browser state FIRST - Look for UNIQUE_AI_ANNOTATION_ID format
+  2. If AI annotation exists, use the AI annotation ID (like "ai-annotation-123") for interaction
+  3. If no AI annotation, EXAMINE the screenshot - See the webpage with nodeId labels overlaid on elements
+  4. LOCATE the element you need to interact with visually
+  5. IDENTIFY its nodeId from the label shown on that element in the screenshot
+  6. EXECUTE using AI annotation ID (preferred) or nodeId (fallback) in your tool call
 </visual-execution-process>`
       : `<text-execution-process>
-  1. SEARCH with grep_elements tool using regex patterns to find elements
-  2. IDENTIFY the [nodeId] from the grep results
-  3. EXECUTE using click(nodeId) or type(nodeId, text)
-  NEVER guess nodeIds - ALWAYS search first with grep_elements so as to have precise nodeIds for tool calls
+  1. EXAMINE AI Annotations in browser state FIRST - Look for UNIQUE_AI_ANNOTATION_ID format
+  2. If AI annotation exists, use the AI annotation ID (like "ai-annotation-123") for interaction
+  3. If no AI annotation, SEARCH with grep_elements tool using regex patterns to find elements
+  4. IDENTIFY the [nodeId] from the grep results
+  5. EXECUTE using AI annotation ID (preferred) or nodeId (fallback) in your tool call
+  NEVER guess nodeIds - ALWAYS check AI annotations first, then search with grep_elements
 </text-execution-process>`;
 
     const guidelines = supportsVision
       ? `<execution-guidelines>
-  - The nodeIds are VISUALLY LABELED on the screenshot - you must look at it
-  - The text-based browser state is supplementary - the screenshot is your primary reference
+  - 🎯 AI ANNOTATIONS ARE HIGHEST PRIORITY - Always check for UNIQUE_AI_ANNOTATION_ID first
+  - Use AI annotation IDs (like "ai-annotation-123") when available for reliable interaction
+  - The nodeIds are VISUALLY LABELED on the screenshot - use as fallback only
+  - The text-based browser state contains AI annotations - check this first
   - Batch multiple tool calls in one response when possible (reduces latency)
   - Call 'done' when all actions are completed
 </execution-guidelines>`
       : `<execution-guidelines>
-  - MANDATORY: Use grep_elements before every click/type action
+  - 🎯 AI ANNOTATIONS ARE HIGHEST PRIORITY - Always check for UNIQUE_AI_ANNOTATION_ID first
+  - Use AI annotation IDs (like "ai-annotation-123") when available for reliable interaction
+  - MANDATORY: Use grep_elements before every click/type action if no AI annotation
     Common patterns: grep_elements("button.*(login|submit)") for buttons
     Common patterns: grep_elements("input.*(email|password)") for inputs
   - If grep finds nothing, try broader patterns like "button" or "input"

@@ -71,6 +71,13 @@ export function createPlannerTool(executionContext: ExecutionContext): DynamicSt
           new SystemMessage(systemPrompt),
           new HumanMessage(taskPrompt)
         ];
+
+        // Log the complete planner LLM prompt including AI annotations
+        console.log('=== PLANNER TOOL COMPLETE LLM PROMPT ===');
+        console.log('System Prompt:', systemPrompt);
+        console.log('Task Prompt:', taskPrompt);
+        console.log('Browser State:', browserStateString);
+        console.log('=== END PLANNER TOOL LLM PROMPT ===');
         
         // Log token count
         const tokenCount = TokenCounter.countMessages(messages);

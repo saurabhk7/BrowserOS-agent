@@ -20,7 +20,7 @@ export type FindElementInput = z.infer<typeof FindElementInputSchema>
 // Schema for LLM structured output
 const FindElementLLMSchema = z.object({
   found: z.boolean().describe("Whether a matching element was found"),
-  index: z.number().nullable().describe("The index number of the best matching element (null if not found)"),
+  index: z.any().nullable().describe("The data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback) of the best matching element (null if not found)"),
   confidence: z.enum(["high", "medium", "low"]).nullable().describe("Confidence level in the match (null if not found)"),
   reasoning: z.string().describe("Brief explanation of the decision"),
 })
@@ -52,17 +52,32 @@ export class FindElementTool {
         return toolError(result.reasoning || `No element found matching "${input.elementDescription}"`)
       }
 
-      // TODO(NTN): Ideally this find element tool can have it's own message manager and if it doesn't find the element
-      // you can quicly do a retry and see if it finds element again.
-      // Verify element exists
-      const foundInClickable = browserState.clickableElements.find(el => el.nodeId === result.index)
-      const foundInTypeable = browserState.typeableElements.find(el => el.nodeId === result.index)
-
-      if (!foundInClickable && !foundInTypeable) {
-        return toolError(`Invalid index ${result.index} returned - element not found`)
+      // Check if result.index is a data-ai-node-id or AI annotation ID
+      if (typeof result.index === 'string') {
+        if (result.index.includes('-') && !result.index.startsWith('ai-annotation-')) {
+          // Likely a data-ai-node-id (like "routine-title-input")
+          this.executionContext.getPubSub().publishMessage(PubSub.createMessage(`Found data-ai-node-id element: ${result.index}`, 'thinking'))
+        } else if (result.index.startsWith('ai-annotation-')) {
+          // AI annotation ID
+          this.executionContext.getPubSub().publishMessage(PubSub.createMessage(`Found AI annotated element: ${result.index}`, 'thinking'))
+        } else {
+          // Regular string nodeId
+          this.executionContext.getPubSub().publishMessage(PubSub.createMessage(`Found string nodeId element: ${result.index}`, 'thinking'))
+        }
+        return toolSuccess(JSON.stringify(result))
       }
-      
-      this.executionContext.getPubSub().publishMessage(PubSub.createMessage(`Found element at index: ${result.index}`, 'thinking'))
+
+      // For numeric nodeIds, verify element exists
+      if (typeof result.index === 'number') {
+        const foundInClickable = browserState.clickableElements.find(el => el.nodeId === result.index)
+        const foundInTypeable = browserState.typeableElements.find(el => el.nodeId === result.index)
+
+        if (!foundInClickable && !foundInTypeable) {
+          return toolError(`Invalid index ${result.index} returned - element not found`)
+        }
+        
+        this.executionContext.getPubSub().publishMessage(PubSub.createMessage(`Found element at index: ${result.index}`, 'thinking'))
+      }
 
       // Return the LLM result directly
       return toolSuccess(JSON.stringify(result))

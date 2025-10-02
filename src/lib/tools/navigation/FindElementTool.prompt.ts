@@ -18,15 +18,18 @@ Typeable elements (<T>):
 [45] <T> <input> "" ctx:"Email address..." path:"form>input" attr:"type=email placeholder=Enter email"
 
 **INSTRUCTIONS:**
-1. The nodeId is the number inside square brackets [n] - this is what you return as index
-2. <C> means clickable, <T> means typeable
-3. Consider all information: tag, visible text (in quotes), context (ctx), path, and attributes (attr)
-4. (ctx) represents nearby text around that element, which can give some additional information of whats around it.
-4. Choose the SINGLE BEST match if multiple candidates exist
-5. Return high confidence for exact matches, medium for good matches, low for uncertain matches
+1. 🎯 AI ANNOTATIONS HAVE HIGHEST PRIORITY! Look for data-ai-node-id format first (MOST STABLE)
+2. If AI annotation exists, return the data-ai-node-id (like "routine-title-input") as index - MOST STABLE
+3. If data-ai-node-id not available, return the AI annotation ID (like "ai-annotation-123") as index
+4. If no AI annotation, the nodeId is the number inside square brackets [n] - this is what you return as index
+5. <C> means clickable, <T> means typeable
+6. Consider all information: tag, visible text (in quotes), context (ctx), path, and attributes (attr)
+7. (ctx) represents nearby text around that element, which can give some additional information of whats around it.
+8. Choose the SINGLE BEST match if multiple candidates exist
+9. Return high confidence for exact matches, medium for good matches, low for uncertain matches
 
 **RETURN FORMAT:**
 - found: true if a matching element exists
-- index: the nodeId (number inside the brackets)
+- index: the data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback)
 - confidence: your confidence level
 - reasoning: brief explanation of your choice`

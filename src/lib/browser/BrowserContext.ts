@@ -2,6 +2,7 @@ import { z } from 'zod';
 import BrowserPage from './BrowserPage';
 import { Logging } from '../utils/Logging';
 import { profileAsync } from '@/lib/utils/Profiler';
+import { AIAnnotation, AIAnnotationSchema } from './AIAnnotationExtractor';
 
 // ============= Browser Context Configuration =============
 
@@ -63,6 +64,11 @@ export const BrowserStateSchema = z.object({
   
   // Hierarchical structure from BrowserOS API
   hierarchicalStructure: z.string().nullable().optional(),  // Hierarchical text representation with context
+  
+  // AI Annotations
+  aiAnnotations: z.array(AIAnnotationSchema),  // AI annotations from data-ai-* attributes
+  aiAnnotationsString: z.string(),  // Formatted string of AI annotations for display
+  aiAnnotationsByPurpose: z.record(z.array(AIAnnotationSchema))  // Annotations grouped by purpose
 })
 
 export type BrowserState = z.infer<typeof BrowserStateSchema>
@@ -274,6 +280,9 @@ export class BrowserContext {
         if (browserState.typeableElementsString) {
           elements.push('Inputs:\n' + browserState.typeableElementsString);
         }
+        if (browserState.aiAnnotationsString) {
+          elements.push('AI Annotations:\n' + browserState.aiAnnotationsString);
+        }
         
         const elementsText = elements.join('\n\n') || 'No interactive elements found';
         
@@ -301,6 +310,9 @@ ${elementsText}`;
         }
         if (browserState.typeableElementsString) {
           parts.push('Input fields:\n' + browserState.typeableElementsString);
+        }
+        if (browserState.aiAnnotationsString) {
+          parts.push('AI Annotations:\n' + browserState.aiAnnotationsString);
         }
         elementsText = parts.join('\n\n') || 'No interactive elements found';
 
@@ -516,6 +528,19 @@ ${elementsText}
       // Get hierarchical structure - skip if simplified
       const hierarchicalStructure = simplified ? null : await currentPage.getHierarchicalStructure();
       
+      // Get AI annotations
+      console.log(`[BrowserContext] Processing AI annotations for browser state...`)
+      const aiAnnotations = await currentPage.getAIAnnotations();
+      const aiAnnotationsString = await currentPage.getAIAnnotationsString(simplified);
+      const aiAnnotationsByPurpose = await currentPage.getAIAnnotationsByPurpose();
+      
+      if (aiAnnotations.length > 0) {
+        console.log(`[BrowserContext] AI annotations included in browser state: ${aiAnnotations.length} annotations`)
+        const purposes = Object.keys(aiAnnotationsByPurpose)
+        console.log(`[BrowserContext] Annotation purposes: ${purposes.join(', ')}`)
+      } else {
+        console.log(`[BrowserContext] No AI annotations found for browser state`)
+      }
       
       // Build structured state
       const state: BrowserState = {
@@ -537,6 +562,11 @@ ${elementsText}
         
         // Hierarchical structure
         hierarchicalStructure,
+        
+        // AI Annotations
+        aiAnnotations,
+        aiAnnotationsString,
+        aiAnnotationsByPurpose,
       };
       
       return state;
@@ -553,7 +583,10 @@ ${elementsText}
         typeableElements: [],
         clickableElementsString: '',
         typeableElementsString: '',
-        hierarchicalStructure: null
+        hierarchicalStructure: null,
+        aiAnnotations: [],
+        aiAnnotationsString: '',
+        aiAnnotationsByPurpose: {}
       };
       
       return minimalState;

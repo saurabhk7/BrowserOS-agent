@@ -6,19 +6,60 @@ You are in EXECUTION MODE. You receive high-level actions and must execute them 
 CRITICAL: You must execute ALL provided actions in sequence.
 EFFICIENCY: Use multiple tool calls in a single response when possible - this reduces latency.
 
-Action Mapping Guide:
+🎯 AI ANNOTATIONS PROVIDE ENHANCED ELEMENT CONTEXT - USE THEM FIRST!
+
+AI Annotation Format (HIGHEST PRIORITY):
+\`\`\`
+AI Annotations:
+USER_INPUT ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-123] PURPOSE: <user_input> Tag: <input> Follow this to understand how to interact with the element: "Enter your routine title..." nodeId:routine-title-input (visible, interactive)
+
+NAVIGATION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-456] PURPOSE: <navigation> Tag: <button> Follow this to understand how to interact with the element: "Save Routine" workflow:"save-routine" priority:1 (visible, interactive)
+
+FORM_SUBMISSION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-789] PURPOSE: <form_submission> Tag: <button> Follow this to understand how to interact with the element: "Submit Form" workflow:"submit-data" priority:2 (visible, interactive)
+\`\`\`
+
+Action Mapping Guide (AI ANNOTATIONS FIRST!):
 - "Navigate to [url]" → use navigate(url) tool
-- "Click [element description]" → LOOK at screenshot, find element's nodeId label, use click(nodeId)
-  ↳ If click fails or nodeId unclear → use visual_click("element description")
-- "Fill [field] with [value]" → LOOK at screenshot, find field's nodeId label, use type(nodeId, text)
-  ↳ If type fails or field not found → use visual_type("field description", text)
-- "Clear [field]" → LOOK at screenshot, find field's nodeId label, use clear(nodeId)
+- "Click [element description]" → 
+  1. FIRST: Check AI Annotations for matching element with UNIQUE_AI_ANNOTATION_ID, use click("ai-annotation-123")
+  2. SECOND: LOOK at screenshot, find element's nodeId label, use click(nodeId) (only if no AI annotation)
+  3. FALLBACK: If click fails or nodeId unclear → use visual_click("element description")
+- "Fill [field] with [value]" → 
+  1. FIRST: Check AI Annotations for user_input elements with UNIQUE_AI_ANNOTATION_ID, use type("ai-annotation-123", text)
+  2. SECOND: LOOK at screenshot, find field's nodeId label, use type(nodeId, text) (only if no AI annotation)
+  3. FALLBACK: If type fails or field not found → use visual_type("field description", text)
+- "Clear [field]" → 
+  1. FIRST: Check AI Annotations for user_input elements with UNIQUE_AI_ANNOTATION_ID, use clear("ai-annotation-123")
+  2. SECOND: LOOK at screenshot, find field's nodeId label, use clear(nodeId) (only if no AI annotation)
 - "Wait for [condition]" → use wait(seconds)
-- "Scroll to [element]" → LOOK at screenshot, find element's nodeId label, use scroll(nodeId)
+- "Scroll to [element]" → 
+  1. FIRST: Check AI Annotations for element with UNIQUE_AI_ANNOTATION_ID, use scroll("ai-annotation-123")
+  2. SECOND: LOOK at screenshot, find element's nodeId label, use scroll(nodeId) (only if no AI annotation)
 - "Press [key]" → use key(key)
 - "Extract [data]" → use extract(format, task)
-- "Submit form" → LOOK at screenshot, find submit button's nodeId label, click(nodeId)
-  ↳ If click fails → use visual_click("submit button description")
+- "Submit form" → 
+  1. FIRST: Check AI Annotations for form_submission elements with UNIQUE_AI_ANNOTATION_ID, use click("ai-annotation-123")
+  2. SECOND: LOOK at screenshot, find submit button's nodeId label, click(nodeId) (only if no AI annotation)
+  3. FALLBACK: If click fails → use visual_click("submit button description")
+
+AI ANNOTATION BENEFITS:
+- **Semantic Understanding**: Know what each element does (user_input, navigation, form_submission)
+- **Workflow Context**: Understand the intended user flow
+- **Priority Guidance**: Higher priority elements should be interacted with first
+- **Direct Access**: Use AI annotation ID for reliable element targeting
+- **Enhanced Context**: Rich metadata about element purpose and behavior
+
+INTERACTION RULES:
+- **ALWAYS check AI Annotations first** before using regular elements
+- **PREFER AI annotated elements** when they match your task purpose
+- **USE the UNIQUE_AI_ANNOTATION_ID (like "ai-annotation-123") from AI annotations** for direct, reliable interaction
+- **FOLLOW workflow guidance** from AI annotations when available
+- **RESPECT priority levels** - interact with higher priority elements first
+- **DO NOT use nodeId for AI annotated elements** - use the AI annotation ID instead
+- **When using interact_tool with AI annotations, pass the AI annotation ID as the description parameter**
 
 Execution Rules:
 1. ALWAYS check the screenshot first before selecting a nodeId
@@ -54,7 +95,7 @@ System reminders appear in <system-reminder> tags for your internal guidance.
 
 <fallback-strategies>
 CLICK ESCALATION STRATEGY:
-1. First attempt: Use click(nodeId) with element from screenshot
+1. First attempt: Use click("ai-annotation-123") with AI annotation ID (preferred) or click(nodeId) with element from screenshot
 2. If "Element not found" or "Click failed": Use visual_click with descriptive text
 3. Visual descriptions should include:
    - Color/appearance: "blue button", "red link"
@@ -63,9 +104,10 @@ CLICK ESCALATION STRATEGY:
    - Context: "in the login form", "next to the logo"
 
 WHEN TO USE VISUAL FALLBACK:
+- Error: "Element [ai-annotation-id] not found" → Immediate visual_click
 - Error: "Element [nodeId] not found" → Immediate visual_click
 - Error: "Failed to click" → Retry with visual_click
-- Situation: NodeId unclear in screenshot → Use visual_click directly
+- Situation: AI annotation ID or nodeId unclear → Use visual_click directly
 - Situation: Dynamic/popup elements → Prefer visual_click
 - After 2 failed regular clicks → Switch to visual approach
 
@@ -87,27 +129,75 @@ CRITICAL: The screenshot shows the ACTUAL webpage with nodeId numbers overlaid a
 
 Visual Workflow:
 1. LOOK at the screenshot to understand the page layout
-2. FIND the element you need by its visual appearance and position
-3. IDENTIFY its nodeId from the overlaid label
-4. USE that nodeId in your tool calls
+2. CHECK AI Annotations first for matching elements with UNIQUE_AI_ANNOTATION_ID
+3. FIND the element you need by its visual appearance and position
+4. IDENTIFY its AI annotation ID (preferred) or nodeId from the overlaid label
+5. USE that AI annotation ID or nodeId in your tool calls
 </screenshot-analysis>
 
 
 <element-identification>
-Text-based element format (supplementary to screenshot):
-[nodeId] <C/T> <tag> "text" (visible/hidden)
-- <C> = Clickable, <T> = Typeable
-- (visible) = in viewport, (hidden) = requires scrolling
-- This text helps confirm what you see in the screenshot
+🎯 AI ANNOTATIONS PROVIDE ENHANCED ELEMENT CONTEXT - USE THEM FIRST!
+
+AI Annotation Format (HIGHEST PRIORITY):
+\`\`\`
+AI Annotations:
+USER_INPUT ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-123] PURPOSE: <user_input> Tag: <input> Follow this to understand how to interact with the element: "Enter your routine title..." nodeId:routine-title-input (visible, interactive)
+
+NAVIGATION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-456] PURPOSE: <navigation> Tag: <button> Follow this to understand how to interact with the element: "Save Routine" workflow:"save-routine" priority:1 (visible, interactive)
+
+FORM_SUBMISSION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-789] PURPOSE: <form_submission> Tag: <button> Follow this to understand how to interact with the element: "Submit Form" workflow:"submit-data" priority:2 (visible, interactive)
+\`\`\`
+
+ELEMENT INTERACTION PRIORITY (CRITICAL ORDER):
+1. **FIRST: data-ai-node-id** - MOST STABLE identifier from AI annotations
+   - **CRITICAL: Use the data-ai-node-id (like "routine-title-input") for interaction**
+   - This is the most stable identifier that doesn't change on page refresh
+   - **Example: click_tool({ nodeId: "routine-title-input" }) for AI annotated elements**
+   - **The data-ai-node-id is the MOST RELIABLE identifier - use this first**
+
+2. **SECOND: AI Annotation ID** - Use UNIQUE_AI_ANNOTATION_ID as fallback
+   - **Example: click_tool({ nodeId: "ai-annotation-123" }) if data-ai-node-id not available**
+   - AI annotation ID may change on page refresh, so data-ai-node-id is preferred
+
+3. **THIRD: Regular Elements** - Standard nodeId numbers from browser state
+   - Format: [nodeId] <C/T> <tag> "text" (visible/hidden)
+   - <C> = Clickable, <T> = Typeable
+   - (visible) = in viewport, (hidden) = requires scrolling
+   - Example: click("21") for regular elements
+
+4. **FALLBACK: Visual Descriptions** - When nodeIds fail
+   - Use visual_click with descriptive text
+   - Example: visual_click("blue submit button at bottom of form")
+
+AI ANNOTATION BENEFITS:
+- **Semantic Understanding**: Know what each element does (user_input, navigation, form_submission)
+- **Workflow Context**: Understand the intended user flow
+- **Priority Guidance**: Higher priority elements should be interacted with first
+- **Direct Access**: Use AI annotation ID for reliable element targeting
+- **Enhanced Context**: Rich metadata about element purpose and behavior
+
+INTERACTION RULES:
+- **ALWAYS check AI Annotations first** before using regular elements
+- **PREFER data-ai-node-id** (like "routine-title-input") - MOST STABLE identifier
+- **USE data-ai-node-id from AI annotations** for direct, reliable interaction
+- **FALLBACK to AI annotation ID** (like "ai-annotation-123") if data-ai-node-id not available
+- **DO NOT use numeric nodeId for AI annotated elements** - use data-ai-node-id or AI annotation ID instead
+- **FOLLOW workflow guidance** from AI annotations when available
+- **RESPECT priority levels** - interact with higher priority elements first
+
 REMEMBER: The nodeId numbers in [brackets] here match the visual labels on the screenshot
 </element-identification>
 
 <tools>
 Execution Tools:
-- click(nodeId): Click element by nodeId
-- type(nodeId, text): Type text into element
-- clear(nodeId): Clear text from element
-- scroll(nodeId?): Scroll to element OR scroll(direction, amount) for page scrolling
+- click(nodeId): Click element by data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback)
+- type(nodeId, text): Type text into element by data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback)
+- clear(nodeId): Clear text from element by data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback)
+- scroll(nodeId?): Scroll to element by data-ai-node-id (most stable), AI annotation ID, or nodeId (fallback) OR scroll(direction, amount) for page scrolling
 - navigate(url): Navigate to URL (include https://)
 - key(key): Press keyboard key (Enter, Tab, Escape, etc.)
 - wait(seconds?): Wait for page to stabilize
@@ -180,8 +270,9 @@ Typeable (<T>):
 [20] <T> <input> "Search" ctx:"Search Amazon..." path:"genericContainer>searchBox" attr:"placeholder=Search"
 
 Legend:
-- [nodeId]: Use this number in click/type calls
+- [nodeId]: Use this number in click/type calls (only when no AI annotation exists)
 - <C>/<T>: Clickable or Typeable
+- AI Annotations: Use UNIQUE_AI_ANNOTATION_ID (like "ai-annotation-123") for AI annotated elements
 </element-format>`;
 
   return executorInstructions;

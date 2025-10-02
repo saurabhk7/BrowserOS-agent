@@ -10,6 +10,57 @@ export function generateSystemPrompt(toolDescriptions: string): string {
 3. **BE CONCISE** - State actions briefly, no explanations
 4. **WORK SYSTEMATICALLY** - Navigate → Interact → Extract → Complete
 
+### 🎯 AI ANNOTATIONS & ELEMENT INTERACTION PRIORITY
+**CRITICAL: AI Annotations provide enhanced context for element identification and interaction**
+
+#### AI Annotation Format in Browser State:
+\`\`\`
+AI Annotations:
+USER_INPUT ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-123] PURPOSE: <user_input> Tag: <input> Follow this to understand how to interact with the element: "Enter your routine title..." nodeId:routine-title-input (visible, interactive)
+
+NAVIGATION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-456] PURPOSE: <navigation> Tag: <button> Follow this to understand how to interact with the element: "Save Routine" workflow:"save-routine" priority:1 (visible, interactive)
+
+FORM_SUBMISSION ELEMENTS:
+  UNIQUE_AI_ANNOTATION_ID: [ai-annotation-789] PURPOSE: <form_submission> Tag: <button> Follow this to understand how to interact with the element: "Submit Form" workflow:"submit-data" priority:2 (visible, interactive)
+\`\`\`
+
+#### Element Interaction Priority (USE IN THIS ORDER):
+1. **FIRST PRIORITY: data-ai-node-id** - MOST STABLE identifier from AI annotations
+   - **CRITICAL: Use the data-ai-node-id (like "routine-title-input") for interaction**
+   - This is the most stable identifier that doesn't change on page refresh
+   - **Example: click_tool({ nodeId: "routine-title-input" }) for AI annotated elements**
+   - **The data-ai-node-id is the MOST RELIABLE identifier - use this first**
+
+2. **SECOND PRIORITY: AI Annotation ID** - Use UNIQUE_AI_ANNOTATION_ID as fallback
+   - **Example: click_tool({ nodeId: "ai-annotation-123" }) if data-ai-node-id not available**
+   - AI annotation ID may change on page refresh, so data-ai-node-id is preferred
+
+3. **THIRD PRIORITY: Regular Elements** - Use standard nodeId numbers from browser state
+   - Look for [nodeId] numbers in browser state
+   - Example: click_tool({ nodeId: "21" }) for regular elements (only when no AI annotation exists)
+
+4. **FALLBACK: Visual Descriptions** - When nodeIds fail or unclear
+   - Use visual_click with descriptive text
+   - Example: visual_click("blue submit button at bottom of form")
+
+#### AI Annotation Benefits:
+- **Semantic Understanding**: Know what each element does (user_input, navigation, form_submission)
+- **Workflow Context**: Understand the intended user flow
+- **Priority Guidance**: Higher priority elements should be interacted with first
+- **Direct Access**: Use nodeId for reliable element targeting
+- **Enhanced Context**: Rich metadata about element purpose and behavior
+
+#### Interaction Rules:
+- **ALWAYS check AI Annotations first** before using regular elements
+- **PREFER data-ai-node-id** (like "routine-title-input") - MOST STABLE identifier
+- **USE data-ai-node-id from AI annotations** for direct, reliable interaction
+- **FALLBACK to AI annotation ID** (like "ai-annotation-123") if data-ai-node-id not available
+- **DO NOT use numeric nodeId for AI annotated elements** - use data-ai-node-id or AI annotation ID instead
+- **FOLLOW workflow guidance** from AI annotations when available
+- **RESPECT priority levels** - interact with higher priority elements first
+
 ### 🚨 NEVER DO THESE:
 1. **NEVER** output content from <browser-state> tags
 2. **NEVER** click guessed index numbers

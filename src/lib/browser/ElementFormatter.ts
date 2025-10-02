@@ -1,4 +1,5 @@
 import type { InteractiveNode } from "./BrowserOSAdapter";
+import type { AIAnnotation } from "./AIAnnotationExtractor";
 
 // ============= Element Formatter =============
 
@@ -193,5 +194,103 @@ export class ElementFormatter {
     }
 
     return pairs.join(" ");
+  }
+
+  /**
+   * Format AI annotations for display
+   */
+  formatAIAnnotations(annotations: AIAnnotation[], simplified: boolean = false): string {
+    if (annotations.length === 0) {
+      return '';
+    }
+
+    const lines: string[] = [];
+    
+    // Group annotations by purpose for better organization
+    const groupedByPurpose: Record<string, AIAnnotation[]> = {};
+    annotations.forEach(annotation => {
+      if (!groupedByPurpose[annotation.purpose]) {
+        groupedByPurpose[annotation.purpose] = [];
+      }
+      groupedByPurpose[annotation.purpose].push(annotation);
+    });
+
+    // Format each purpose group
+    Object.entries(groupedByPurpose).forEach(([purpose, purposeAnnotations]) => {
+      const purposeHeader = `${purpose.toUpperCase()} ELEMENTS:`;
+      lines.push(purposeHeader);
+      
+      purposeAnnotations.forEach(annotation => {
+        const formatted = this.formatAIAnnotation(annotation, simplified);
+        if (formatted) {
+          lines.push(`  ${formatted}`);
+        }
+      });
+      
+      lines.push(''); // Add spacing between purpose groups
+    });
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format a single AI annotation
+   */
+  formatAIAnnotation(annotation: AIAnnotation, simplified: boolean = false): string {
+    const parts: string[] = [];
+
+    // Show annotation ID
+    parts.push(`UNIQUE_AI_ANNOTATION_ID: [${annotation.id}]`);
+
+    // Show purpose
+    parts.push(`PURPOSE: <${annotation.purpose}>`);
+
+    // Show tag name
+    parts.push(`Tag: <${annotation.tagName}>`);
+
+    // Show text content or description
+    if (annotation.description) {
+      const truncated = this._truncateText(annotation.description, 500);
+      parts.push(`Follow this to understand how to interact with the element: "${truncated}"`);
+    } else if (annotation.textContent) {
+      const truncated = this._truncateText(annotation.textContent, 300);
+      parts.push(`Text Content: "${truncated}"`);
+    }
+
+    // Show node ID for direct interaction
+    if (annotation.nodeId) {
+      parts.push(`nodeId:${annotation.nodeId}`);
+    }
+
+    // Show additional info if not simplified
+    if (!simplified) {
+      if (annotation.workflow) {
+        parts.push(`workflow:"${this._truncateText(annotation.workflow, 30)}"`);
+      }
+      
+      if (annotation.priority !== undefined) {
+        parts.push(`priority:${annotation.priority}`);
+      }
+
+      if (annotation.context) {
+        const contextStr = JSON.stringify(annotation.context);
+        parts.push(`context:"${this._truncateText(contextStr, 40)}"`);
+      }
+
+      if (annotation.metadata) {
+        const metadataStr = JSON.stringify(annotation.metadata);
+        parts.push(`metadata:"${this._truncateText(metadataStr, 40)}"`);
+      }
+    }
+
+    // Show visibility and interactivity status
+    const status = [];
+    if (annotation.visible) status.push('visible');
+    if (annotation.interactive) status.push('interactive');
+    if (status.length > 0) {
+      parts.push(`(${status.join(', ')})`);
+    }
+
+    return parts.join(' ');
   }
 }

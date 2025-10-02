@@ -578,6 +578,12 @@ export class BrowserAgent {
 
     const message_history = this.messageManager.getMessages();
 
+    // Log the complete LLM prompt including AI annotations
+    console.log('=== COMPLETE LLM PROMPT ===');
+    console.log('Message History:', JSON.stringify(message_history, null, 2));
+    console.log('Available Tools:', this.toolManager.getAll().map((tool: any) => ({ name: tool.name, description: tool.description })));
+    console.log('=== END LLM PROMPT ===');
+
     const llmWithTools = llm.bindTools(this.toolManager.getAll());
     const stream = await llmWithTools.stream(message_history, {
       signal: this.executionContext.abortSignal

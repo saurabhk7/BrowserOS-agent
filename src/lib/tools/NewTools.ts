@@ -14,6 +14,7 @@ import { Logging } from "@/lib/utils/Logging";
 import { invokeWithRetry } from "@/lib/utils/retryable";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { CONFETTI_SCRIPT } from "@/lib/utils/confetti";
+import { getAIAnnotationExtractor } from "@/lib/browser/AIAnnotationExtractor";
 
 // Tool result schema - EXACT from NewAgent
 const ToolResultSchema = z.object({
@@ -55,36 +56,123 @@ export function createNewTools(
   ];
 }
 
+// ============= Helper Functions =============
+
+/**
+ * Resolve element identifier to actual nodeId for browser operations
+ * Priority: 1) data-ai-node-id (most stable), 2) ai-annotation-id, 3) legacy numeric nodeId
+ */
+async function resolveElementId(
+  context: ExecutionContext,
+  identifier: string | number
+): Promise<number | null> {
+  console.log(`🔍 Resolving element identifier: "${identifier}" (type: ${typeof identifier})`);
+  
+  // If it's already a number, return it (legacy nodeId)
+  if (typeof identifier === 'number') {
+    console.log(`✅ Using legacy numeric nodeId: ${identifier}`);
+    return identifier;
+  }
+
+  if (typeof identifier === 'string') {
+    try {
+      const page = await context.browserContext.getCurrentPage();
+      const extractor = getAIAnnotationExtractor();
+      
+      // Priority 1: Try to resolve as data-ai-node-id (most stable)
+      // This handles identifiers like "routine-title-input", "task-description-0", etc.
+      if (!identifier.startsWith('ai-annotation-') && !/^\d+$/.test(identifier)) {
+        console.log(`🔍 Trying to resolve as data-ai-node-id: "${identifier}"`);
+        
+        // Use BrowserPage's new resolution method
+        const resolvedNodeId = await page.resolveAIAnnotationNodeId(identifier);
+        if (resolvedNodeId !== null) {
+          console.log(`✅ Resolved data-ai-node-id "${identifier}" to BrowserOS nodeId: ${resolvedNodeId}`);
+          return resolvedNodeId;
+        } else {
+          console.log(`⚠️ Could not resolve data-ai-node-id "${identifier}" to BrowserOS nodeId`);
+        }
+      }
+      
+      // Priority 2: Try to resolve as ai-annotation-id (if it starts with ai-annotation-)
+      if (identifier.startsWith('ai-annotation-')) {
+        console.log(`🔍 Trying to resolve as AI annotation ID: "${identifier}"`);
+        
+        // First get the annotation to find its data-ai-node-id
+        const annotation = await extractor.getAnnotationById(page.tabId, identifier);
+        if (annotation && annotation.nodeId) {
+          // Use the nodeId from the annotation (which should be the data-ai-node-id)
+          const resolvedNodeId = await page.resolveAIAnnotationNodeId(annotation.nodeId);
+          if (resolvedNodeId !== null) {
+            console.log(`✅ Resolved AI annotation ID "${identifier}" to BrowserOS nodeId: ${resolvedNodeId}`);
+            return resolvedNodeId;
+          }
+        }
+      }
+      
+      // Priority 3: Try to parse as legacy numeric nodeId (string that's all digits)
+      if (/^\d+$/.test(identifier)) {
+        const nodeId = parseInt(identifier);
+        if (!isNaN(nodeId)) {
+          console.log(`✅ Using legacy numeric nodeId from string: ${nodeId}`);
+          return nodeId;
+        }
+      }
+      
+      console.log(`⚠️ Could not resolve element identifier "${identifier}" to any valid nodeId`);
+      console.log(`   - Tried as data-ai-node-id: ${!identifier.startsWith('ai-annotation-') && !/^\d+$/.test(identifier)}`);
+      console.log(`   - Tried as AI annotation ID: ${identifier.startsWith('ai-annotation-')}`);
+      console.log(`   - Tried as legacy numeric: ${/^\d+$/.test(identifier)}`);
+      return null;
+    } catch (error) {
+      console.log(`⚠️ Error resolving element identifier "${identifier}": ${error}`);
+      return null;
+    }
+  }
+
+  console.log(`⚠️ Invalid identifier type: ${typeof identifier}`);
+  return null;
+}
+
 // ============= Individual Tool Implementations =============
 
 
 // Click tool input schema
 const ClickInputSchema = z.object({
-  nodeId: z
-    .number()
-    .int()
-    .positive()
-    .describe("The nodeId number from [brackets] in element list"),
+  nodeId: z.any().describe("Element identifier: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)"),
 });
-type ClickInput = z.infer<typeof ClickInputSchema>;
+type ClickInput = {
+  nodeId: string | number;
+};
 
 export function createClickTool(
   context: ExecutionContext,
 ): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: "click",
-    description: "Click an element by its nodeId (number in brackets)",
+    description: "Click an element by: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)",
     schema: ClickInputSchema,
     func: async (args: ClickInput) => {
       try {
         context.incrementMetric("toolCalls");
+
+        // Resolve element identifier to nodeId if needed
+        const nodeId = await resolveElementId(context, args.nodeId);
+        if (nodeId === null) {
+          return JSON.stringify({
+            ok: false,
+            error: `Could not resolve element identifier: ${args.nodeId}`,
+          });
+        }
+        
+        console.log(`🎯 Click tool resolved "${args.nodeId}" to nodeId: ${nodeId}`);
 
         // Get current page from browserContext
         const page = await context.browserContext.getCurrentPage();
 
         // Ensure element is in viewport
         const { element, scrollMessage } = await page.ensureElementInViewport(
-          args.nodeId,
+          nodeId,
         );
         if (!element) {
           return JSON.stringify({
@@ -93,7 +181,7 @@ export function createClickTool(
           });
         }
 
-        await page.clickElement(args.nodeId);
+        await page.clickElement(nodeId);
         await page.waitForStability();
 
         return JSON.stringify({
@@ -113,25 +201,33 @@ export function createClickTool(
 
 // Type tool input schema
 const TypeInputSchema = z.object({
-  nodeId: z
-    .number()
-    .int()
-    .positive()
-    .describe("The nodeId number from [brackets] in element list"),
+  nodeId: z.any().describe("Element identifier: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)"),
   text: z.string().describe("Text to type into the element"),
 });
-type TypeInput = z.infer<typeof TypeInputSchema>;
+type TypeInput = {
+  nodeId: string | number;
+  text: string;
+};
 
 export function createTypeTool(
   context: ExecutionContext,
 ): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: "type",
-    description: "Type text into an input element",
+    description: "Type text into an input element by: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)",
     schema: TypeInputSchema,
     func: async (args: TypeInput) => {
       try {
         context.incrementMetric("toolCalls");
+        
+        // Resolve AI annotation ID to nodeId if needed
+        const nodeId = await resolveElementId(context, args.nodeId);
+        if (nodeId === null) {
+          return JSON.stringify({
+            ok: false,
+            error: `Could not resolve element identifier: ${args.nodeId}`,
+          });
+        }
         
         // Emit thinking message
         context.getPubSub().publishMessage(
@@ -143,7 +239,7 @@ export function createTypeTool(
 
         // Ensure element is in viewport
         const { element, scrollMessage } = await page.ensureElementInViewport(
-          args.nodeId,
+          nodeId,
         );
         if (!element) {
           return JSON.stringify({
@@ -152,7 +248,7 @@ export function createTypeTool(
           });
         }
 
-        await page.inputText(args.nodeId, args.text);
+        await page.inputText(nodeId, args.text);
         await page.waitForStability();
 
         return JSON.stringify({
@@ -172,24 +268,31 @@ export function createTypeTool(
 
 // Clear tool input schema
 const ClearInputSchema = z.object({
-  nodeId: z
-    .number()
-    .int()
-    .positive()
-    .describe("The nodeId number from [brackets] in element list"),
+  nodeId: z.any().describe("Element identifier: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)"),
 });
-type ClearInput = z.infer<typeof ClearInputSchema>;
+type ClearInput = {
+  nodeId: string | number;
+};
 
 export function createClearTool(
   context: ExecutionContext,
 ): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: "clear",
-    description: "Clear text from an input element",
+    description: "Clear text from an input element by: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)",
     schema: ClearInputSchema,
     func: async (args: ClearInput) => {
       try {
         context.incrementMetric("toolCalls");
+        
+        // Resolve AI annotation ID to nodeId if needed
+        const nodeId = await resolveElementId(context, args.nodeId);
+        if (nodeId === null) {
+          return JSON.stringify({
+            ok: false,
+            error: `Could not resolve element identifier: ${args.nodeId}`,
+          });
+        }
         
         // Emit thinking message
         context.getPubSub().publishMessage(
@@ -201,7 +304,7 @@ export function createClearTool(
 
         // Ensure element is in viewport
         const { element, scrollMessage } = await page.ensureElementInViewport(
-          args.nodeId,
+          nodeId,
         );
         if (!element) {
           return JSON.stringify({
@@ -210,7 +313,7 @@ export function createClearTool(
           });
         }
 
-        await page.clearElement(args.nodeId);
+        await page.clearElement(nodeId);
         await page.waitForStability();
 
         return JSON.stringify({
@@ -230,12 +333,7 @@ export function createClearTool(
 
 // Scroll tool input schema
 const ScrollInputSchema = z.object({
-  nodeId: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe("NodeId to scroll to (optional)"),
+  nodeId: z.any().optional().describe("Element identifier: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21)"),
   direction: z
     .enum(["up", "down"])
     .optional()
@@ -248,14 +346,18 @@ const ScrollInputSchema = z.object({
     .default(1)
     .describe("Number of viewport heights to scroll (default: 1)"),
 });
-type ScrollInput = z.infer<typeof ScrollInputSchema>;
+type ScrollInput = {
+  nodeId?: string | number;
+  direction?: "up" | "down";
+  amount?: number;
+};
 
 export function createScrollTool(
   context: ExecutionContext,
 ): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: "scroll",
-    description: "Scroll to a specific element or scroll the page",
+    description: "Scroll to a specific element by: 1) data-ai-node-id (most stable, e.g. 'routine-title-input'), 2) ai-annotation-id (e.g. 'ai-annotation-123'), 3) legacy numeric nodeId (e.g. 21), or scroll the page",
     schema: ScrollInputSchema,
     func: async (args: ScrollInput) => {
       try {
@@ -272,7 +374,16 @@ export function createScrollTool(
         const amount = args.amount || 1;
 
         if (args.nodeId) {
-          const scrolled = await page.scrollToElement(args.nodeId);
+          // Resolve AI annotation ID to nodeId if needed
+          const nodeId = await resolveElementId(context, args.nodeId);
+          if (nodeId === null) {
+            return JSON.stringify({
+              ok: false,
+              error: `Could not resolve element identifier: ${args.nodeId}`,
+            });
+          }
+          
+          const scrolled = await page.scrollToElement(nodeId);
           return JSON.stringify({
             ok: true,
             output: `Scrolled to element : ${scrolled ? "success" : "already visible"}`,

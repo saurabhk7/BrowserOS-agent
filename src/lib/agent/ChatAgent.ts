@@ -303,6 +303,14 @@ export class ChatAgent {
     // Get current messages
     const messages = this.messageManager.getMessages()
     
+    // Log the complete LLM prompt including AI annotations
+    console.log('=== CHATAGENT COMPLETE LLM PROMPT ===');
+    console.log('Message History:', JSON.stringify(messages, null, 2));
+    if (opts.tools) {
+      console.log('Available Tools:', this.toolManager.getAll().map((tool: any) => ({ name: tool.name, description: tool.description })));
+    }
+    console.log('=== END CHATAGENT LLM PROMPT ===');
+    
     // Start streaming message
     const streamMsgId = PubSub.generateId('chat_stream')
     

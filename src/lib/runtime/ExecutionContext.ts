@@ -116,7 +116,8 @@ export class ExecutionContext {
     this._scopedPubSub = validatedOptions.pubsub;
 
     // Store vision support flag
-    this._supportsVision = validatedOptions.supportsVision;
+    // this._supportsVision = validatedOptions.supportsVision;
+    this._supportsVision = false;
 
     // Store limited context mode and max tokens
     this._limitedContextMode = validatedOptions.limitedContextMode;

@@ -11,6 +11,7 @@ import {
 } from "./BrowserOSAdapter";
 import { profileAsync } from "@/lib/utils/Profiler";
 import { ElementFormatter } from "./ElementFormatter";
+import { getAIAnnotationExtractor, type AIAnnotation } from "./AIAnnotationExtractor";
 
 // Default formatter instances
 const FULL_FORMATTER = new ElementFormatter(false); // Full format
@@ -48,6 +49,19 @@ export class BrowserPage {
   // Snapshot cache TTL in milliseconds (100ms default)
   private readonly _snapshotCacheTTL = 100;
 
+  // AI Annotation cache
+  private _aiAnnotationsCache: AIAnnotation[] | null = null;
+  private _aiAnnotationsCacheTimestamp: number = 0;
+  private _aiAnnotationsByPurposeCache: Record<string, AIAnnotation[]> | null = null;
+  // AI Annotation cache TTL in milliseconds (500ms default - longer than snapshot cache)
+  private readonly _aiAnnotationsCacheTTL = 500;
+
+  // AI NodeId mapping cache - maps data-ai-node-id to BrowserOS nodeId
+  private _aiNodeIdToBrowserNodeIdMap: Map<string, number> = new Map();
+  private _aiNodeIdMapCacheTimestamp: number = 0;
+  // AI NodeId mapping cache TTL in milliseconds (100ms - same as snapshot cache)
+  private readonly _aiNodeIdMapCacheTTL = 100;
+
   constructor(tabId: number, url: string, title: string) {
     this._tabId = tabId;
     this._url = url;
@@ -84,6 +98,8 @@ export class BrowserPage {
     this._snapshotCache = null;
     this._snapshotCacheTimestamp = 0;
     this._nodeIdToNodeMap.clear();
+    this._aiNodeIdToBrowserNodeIdMap.clear();
+    this._aiNodeIdMapCacheTimestamp = 0;
     Logging.log(
       "BrowserPage",
       `Snapshot cache invalidated for tab ${this._tabId}`,
@@ -131,6 +147,10 @@ export class BrowserPage {
 
         // Rebuild nodeId map for interactive elements only
         this._nodeIdToNodeMap.clear();
+        this._aiNodeIdToBrowserNodeIdMap.clear(); // Clear AI mapping too
+        
+        console.log(`[BrowserPage] Processing ${snapshot.elements.length} BrowserOS elements`);
+        
         for (const node of snapshot.elements) {
           if (
             node.type === "clickable" ||
@@ -138,8 +158,13 @@ export class BrowserPage {
             node.type === "selectable"
           ) {
             this._nodeIdToNodeMap.set(node.nodeId, node);
+            
+            // Also build AI nodeId mapping using the same BrowserOS nodeId
+            await this._addAINodeIdMappingForNode(node);
           }
         }
+        
+        console.log(`[BrowserPage] Built AI nodeId mapping: ${this._aiNodeIdToBrowserNodeIdMap.size} mappings`);
 
         return snapshot;
       } catch (error) {
@@ -243,6 +268,8 @@ export class BrowserPage {
     if (!this._snapshotCache) {
       await this._getSnapshot();
     }
+    console.log(`[BrowserPage] Getting element by index: ${nodeId}`);
+    console.log(`[BrowserPage] nodeIdToNodeMap:`, this._nodeIdToNodeMap);
     return this._nodeIdToNodeMap.get(nodeId) || null;
   }
 
@@ -877,6 +904,232 @@ export class BrowserPage {
       title: this._title,
       tabId: this._tabId,
     };
+  }
+
+  // ============= AI Annotation Methods =============
+
+  /**
+   * Get AI annotations from the page
+   */
+  async getAIAnnotations(): Promise<AIAnnotation[]> {
+    return profileAsync('BrowserPage.getAIAnnotations', async () => {
+      // Check cache validity
+      const now = Date.now();
+      if (
+        this._aiAnnotationsCache &&
+        now - this._aiAnnotationsCacheTimestamp < this._aiAnnotationsCacheTTL
+      ) {
+        console.log(`[BrowserPage] Using cached AI annotations (${this._aiAnnotationsCache.length} annotations)`)
+        return this._aiAnnotationsCache;
+      }
+
+      try {
+        console.log(`[BrowserPage] Extracting AI annotations for tab ${this._tabId}...`)
+        const extractor = getAIAnnotationExtractor();
+        const annotations = await extractor.extractAnnotations(this._tabId);
+        
+        // Update cache
+        this._aiAnnotationsCache = annotations;
+        this._aiAnnotationsCacheTimestamp = now;
+        
+        console.log(`[BrowserPage] AI annotation extraction complete: ${annotations.length} annotations found`)
+        return annotations;
+      } catch (error) {
+        Logging.log('BrowserPage', `Failed to get AI annotations: ${error}`, 'warning');
+        console.error(`[BrowserPage] AI annotation extraction failed:`, error)
+        return [];
+      }
+    });
+  }
+
+  /**
+   * Get AI annotations grouped by purpose
+   */
+  async getAIAnnotationsByPurpose(): Promise<Record<string, AIAnnotation[]>> {
+    return profileAsync('BrowserPage.getAIAnnotationsByPurpose', async () => {
+      // Check cache validity
+      const now = Date.now();
+      if (
+        this._aiAnnotationsByPurposeCache &&
+        now - this._aiAnnotationsCacheTimestamp < this._aiAnnotationsCacheTTL
+      ) {
+        return this._aiAnnotationsByPurposeCache;
+      }
+
+      try {
+        const extractor = getAIAnnotationExtractor();
+        const grouped = await extractor.getAnnotationsByPurpose(this._tabId);
+        
+        // Update cache
+        this._aiAnnotationsByPurposeCache = grouped;
+        this._aiAnnotationsCacheTimestamp = now;
+        
+        return grouped;
+      } catch (error) {
+        Logging.log('BrowserPage', `Failed to get AI annotations by purpose: ${error}`, 'warning');
+        return {};
+      }
+    });
+  }
+
+  /**
+   * Get AI annotations as a formatted string
+   */
+  async getAIAnnotationsString(simplified: boolean = false): Promise<string> {
+    return profileAsync('BrowserPage.getAIAnnotationsString', async () => {
+      try {
+        const annotations = await this.getAIAnnotations();
+        
+        if (annotations.length === 0) {
+          return '';
+        }
+
+        const formatter = simplified ? SIMPLIFIED_FORMATTER : FULL_FORMATTER;
+        return formatter.formatAIAnnotations(annotations, simplified);
+      } catch (error) {
+        Logging.log('BrowserPage', `Failed to get AI annotations string: ${error}`, 'warning');
+        return '';
+      }
+    });
+  }
+
+  /**
+   * Get AI annotation by ID
+   */
+  async getAIAnnotationById(id: string): Promise<AIAnnotation | null> {
+    try {
+      const extractor = getAIAnnotationExtractor();
+      return await extractor.getAnnotationById(this._tabId, id);
+    } catch (error) {
+      Logging.log('BrowserPage', `Failed to get AI annotation by ID: ${error}`, 'warning');
+      return null;
+    }
+  }
+
+  /**
+   * Get AI annotation by node ID
+   */
+  async getAIAnnotationByNodeId(nodeId: string): Promise<AIAnnotation | null> {
+    try {
+      const extractor = getAIAnnotationExtractor();
+      return await extractor.getAnnotationByNodeId(this._tabId, nodeId);
+    } catch (error) {
+      Logging.log('BrowserPage', `Failed to get AI annotation by node ID: ${error}`, 'warning');
+      return null;
+    }
+  }
+
+  /**
+   * Add AI nodeId mapping for a specific BrowserOS node
+   * This extracts the data-ai-node-id directly from BrowserOS node attributes
+   */
+  private async _addAINodeIdMappingForNode(browserNode: InteractiveNode): Promise<void> {
+    try {
+      console.log(`[BrowserPage] Adding AI nodeId mapping for BrowserOS node ${browserNode}`);
+      console.log(`[BrowserPage] Checking BrowserOS node ${browserNode.nodeId} for AI annotations`);
+      console.log(`[BrowserPage] BrowserOS node attributes:`, browserNode.attributes);
+      
+      // Check if BrowserOS node already has the data-ai-node-id attribute
+      const dataAiNodeId = browserNode.attributes?.['data-ai-node-id'];
+      
+      if (dataAiNodeId) {
+        // Direct mapping from BrowserOS attributes
+        this._aiNodeIdToBrowserNodeIdMap.set(dataAiNodeId, browserNode.nodeId);
+        console.log(`[BrowserPage] Mapped AI nodeId "${dataAiNodeId}" to BrowserOS nodeId ${browserNode.nodeId} (from attributes)`);
+        return;
+      }
+      
+      // If not in attributes, try to get it from the actual DOM element
+      // This is a fallback for cases where BrowserOS doesn't include all attributes
+      const result = await this.executeJavaScript(`
+        (function() {
+          const allElements = document.querySelectorAll('*');
+          const targetNodeId = ${browserNode.nodeId};
+          const targetName = '${browserNode.name || ''}';
+          const targetTag = '${browserNode.attributes?.['html-tag'] || ''}';
+          
+          console.log('Looking for BrowserOS node in DOM:', {
+            nodeId: targetNodeId,
+            name: targetName,
+            tag: targetTag
+          });
+          
+          // Find the element that matches BrowserOS node properties
+          for (let i = 0; i < allElements.length; i++) {
+            const element = allElements[i];
+            
+            // Match by tag name
+            if (targetTag && element.tagName.toLowerCase() !== targetTag.toLowerCase()) {
+              continue;
+            }
+            
+            // Match by text content/name
+            if (targetName && element.textContent?.trim() !== targetName) {
+              continue;
+            }
+            
+            // Check for AI attributes
+            const dataAiNodeId = element.getAttribute('data-ai-node-id');
+            const dataAiId = element.getAttribute('data-ai-id');
+            const dataAiAnnotation = element.getAttribute('data-ai-annotation');
+            
+            console.log('Found matching element at index', i, ':', element.tagName, element.className);
+            console.log('AI attributes:', {
+              'data-ai-node-id': dataAiNodeId,
+              'data-ai-id': dataAiId,
+              'data-ai-annotation': dataAiAnnotation
+            });
+            
+            if (dataAiNodeId) {
+              return {
+                found: true,
+                aiNodeId: dataAiNodeId,
+                browserNodeId: targetNodeId,
+                domIndex: i,
+                tagName: element.tagName.toLowerCase(),
+                textContent: element.textContent?.trim() || ''
+              };
+            }
+          }
+          
+          return { found: false };
+        })();
+      `);
+
+      if (result && result.found) {
+        this._aiNodeIdToBrowserNodeIdMap.set(result.aiNodeId, result.browserNodeId);
+        console.log(`[BrowserPage] Mapped AI nodeId "${result.aiNodeId}" to BrowserOS nodeId ${result.browserNodeId} (from DOM search)`);
+      } else {
+        console.log(`[BrowserPage] No AI annotation found for BrowserOS node ${browserNode.nodeId}`);
+      }
+    } catch (error) {
+      Logging.log('BrowserPage', `Failed to add AI nodeId mapping for node ${browserNode.nodeId}: ${error}`, 'warning');
+    }
+  }
+
+  /**
+   * Resolve AI annotation nodeId to BrowserOS numeric nodeId
+   * This uses the cached mapping for fast lookup
+   */
+  async resolveAIAnnotationNodeId(aiNodeId: string): Promise<number | null> {
+    try {
+      console.log(`[BrowserPage] Resolving AI nodeId "${aiNodeId}" using cached mapping`);
+      
+      // Look up in the cached mapping
+      const browserNodeId = this._aiNodeIdToBrowserNodeIdMap.get(aiNodeId);
+      
+      if (browserNodeId !== undefined) {
+        console.log(`[BrowserPage] Resolved AI nodeId "${aiNodeId}" to BrowserOS nodeId: ${browserNodeId}`);
+        return browserNodeId;
+      } else {
+        console.log(`[BrowserPage] No mapping found for AI nodeId "${aiNodeId}"`);
+        console.log(`[BrowserPage] Available mappings:`, Array.from(this._aiNodeIdToBrowserNodeIdMap.keys()));
+        return null;
+      }
+    } catch (error) {
+      Logging.log('BrowserPage', `Failed to resolve AI annotation nodeId: ${error}`, 'warning');
+      return null;
+    }
   }
 }
 

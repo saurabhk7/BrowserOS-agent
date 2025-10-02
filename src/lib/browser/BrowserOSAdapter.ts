@@ -64,35 +64,25 @@ export class BrowserOSAdapter {
       );
 
       return new Promise<InteractiveSnapshot>((resolve, reject) => {
+        const handleSnapshot = async (snapshot: InteractiveSnapshot) => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message));
+            return;
+          }
+          
+          console.log(
+            `[BrowserOSAdapter] Retrieved snapshot with ${snapshot.elements.length} elements`,
+          );
+          
+          // Enrich nodes with AI attributes
+          const enrichedSnapshot = await this._enrichNodesWithAIAttributes(tabId, snapshot);
+          resolve(enrichedSnapshot);
+        };
+
         if (options) {
-          chrome.browserOS.getInteractiveSnapshot(
-            tabId,
-            options,
-            (snapshot: InteractiveSnapshot) => {
-              if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-              } else {
-                console.log(
-                  `[BrowserOSAdapter] Retrieved snapshot with ${snapshot.elements.length} elements`,
-                );
-                resolve(snapshot);
-              }
-            },
-          );
+          chrome.browserOS.getInteractiveSnapshot(tabId, options, handleSnapshot);
         } else {
-          chrome.browserOS.getInteractiveSnapshot(
-            tabId,
-            (snapshot: InteractiveSnapshot) => {
-              if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-              } else {
-                console.log(
-                  `[BrowserOSAdapter] Retrieved snapshot with ${snapshot.elements.length} elements`,
-                );
-                resolve(snapshot);
-              }
-            },
-          );
+          chrome.browserOS.getInteractiveSnapshot(tabId, handleSnapshot);
         }
       });
     } catch (error) {
@@ -102,6 +92,163 @@ export class BrowserOSAdapter {
         `[BrowserOSAdapter] Failed to get interactive snapshot: ${errorMessage}`,
       );
       throw new Error(`Failed to get interactive snapshot: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Enrich BrowserOS nodes with AI attributes by querying the DOM
+   */
+  private async _enrichNodesWithAIAttributes(
+    tabId: number,
+    snapshot: InteractiveSnapshot
+  ): Promise<InteractiveSnapshot> {
+    try {
+      console.log(`[BrowserOSAdapter] Enriching ${snapshot.elements.length} nodes with AI attributes`);
+      
+      // Get AI elements and their attributes
+      const aiAttributes = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const allElements = document.querySelectorAll('*');
+          const aiElements: Array<{
+            domIndex: number;
+            aiAttributes: Record<string, string>;
+          }> = [];
+          
+          console.log('Total DOM elements:', allElements.length);
+          
+          for (let i = 0; i < allElements.length; i++) {
+            const element = allElements[i];
+            const dataAiNodeId = element.getAttribute('data-ai-node-id');
+            const dataAiId = element.getAttribute('data-ai-id');
+            const dataAiAnnotation = element.getAttribute('data-ai-annotation');
+            
+            if (dataAiNodeId || dataAiId || dataAiAnnotation) {
+              const aiAttributes: Record<string, string> = {};
+              if (dataAiNodeId) aiAttributes['data-ai-node-id'] = dataAiNodeId;
+              if (dataAiId) aiAttributes['data-ai-id'] = dataAiId;
+              if (dataAiAnnotation) aiAttributes['data-ai-annotation'] = dataAiAnnotation;
+              
+              aiElements.push({
+                domIndex: i,
+                aiAttributes
+              });
+            }
+          }
+          
+          console.log('Found AI elements:', aiElements);
+          return { aiElements };
+        }
+      });
+
+      const result = aiAttributes[0]?.result as { aiElements?: Array<{
+        domIndex: number;
+        aiAttributes: Record<string, string>;
+      }> } || {};
+      
+      const aiElements = result.aiElements || [];
+      
+      console.log(`[BrowserOSAdapter] Found ${aiElements.length} AI elements`);
+      console.log(`[BrowserOSAdapter] AI elements:`, aiElements);
+
+      // Now we need to find the BrowserOS nodeId for each AI element
+      // We'll do this by querying the BrowserOS extension for each AI element
+      const aiElementToBrowserNodeIdMap = new Map<string, number>();
+      
+      for (const aiElement of aiElements) {
+        try {
+          // Query the BrowserOS extension to get the nodeId for this specific element
+          const nodeIdResult = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: (domIndex) => {
+              const allElements = document.querySelectorAll('*');
+              const targetElement = allElements[domIndex];
+              if (!targetElement) return null;
+              
+              // Try to find the BrowserOS nodeId by looking for the element in the interactive elements
+              // We'll use the element's unique properties to identify it
+              const elementInfo = {
+                domIndex,
+                tagName: targetElement.tagName,
+                className: targetElement.className,
+                textContent: targetElement.textContent?.trim() || '',
+                id: targetElement.id || '',
+                name: targetElement.name || '',
+                type: targetElement.type || '',
+                value: targetElement.value || '',
+                placeholder: targetElement.placeholder || '',
+                rect: targetElement.getBoundingClientRect(),
+                isInteractive: ['button', 'a', 'input', 'select', 'textarea', 'form'].includes(targetElement.tagName.toLowerCase()) ||
+                             targetElement.hasAttribute('onclick') || targetElement.hasAttribute('onchange') || targetElement.hasAttribute('onsubmit')
+              };
+              
+              return elementInfo;
+            },
+            args: [aiElement.domIndex]
+          });
+          
+          const elementInfo = nodeIdResult[0]?.result;
+          if (elementInfo) {
+            // Find the matching BrowserOS node by comparing element properties
+            const matchingBrowserNode = snapshot.elements.find(browserNode => {
+              const tagMatch = elementInfo.tagName.toLowerCase() === (browserNode.attributes?.['html-tag'] || '').toLowerCase();
+              const classMatch = elementInfo.className === browserNode.attributes?.class;
+              const textMatch = elementInfo.textContent === browserNode.name?.trim();
+              const idMatch = elementInfo.id === browserNode.attributes?.id;
+              const nameMatch = elementInfo.name === browserNode.attributes?.name;
+              const typeMatch = elementInfo.type === browserNode.attributes?.type;
+              const valueMatch = elementInfo.value === browserNode.attributes?.value;
+              
+              // Require tag match and at least one other strong match
+              return tagMatch && (classMatch || textMatch || idMatch || nameMatch || typeMatch);
+            });
+            
+            if (matchingBrowserNode) {
+              const aiNodeId = aiElement.aiAttributes['data-ai-node-id'];
+              if (aiNodeId) {
+                aiElementToBrowserNodeIdMap.set(aiNodeId, matchingBrowserNode.nodeId);
+                console.log(`[BrowserOSAdapter] ✅ Mapped AI nodeId "${aiNodeId}" to BrowserOS nodeId ${matchingBrowserNode.nodeId}`);
+              }
+            } else {
+              console.log(`[BrowserOSAdapter] ❌ No BrowserOS node found for AI element (domIndex ${aiElement.domIndex})`);
+            }
+          }
+        } catch (error) {
+          console.warn(`[BrowserOSAdapter] Failed to get nodeId for AI element (domIndex ${aiElement.domIndex}):`, error);
+        }
+      }
+      
+      // Now enrich the BrowserOS nodes with AI attributes
+      const enrichedElements = snapshot.elements.map(node => {
+        // Check if this BrowserOS node has any AI attributes
+        const aiNodeId = Array.from(aiElementToBrowserNodeIdMap.keys()).find(aiId => 
+          aiElementToBrowserNodeIdMap.get(aiId) === node.nodeId
+        );
+        
+        if (aiNodeId) {
+          const aiElement = aiElements.find(el => el.aiAttributes['data-ai-node-id'] === aiNodeId);
+          if (aiElement) {
+            console.log(`[BrowserOSAdapter] ✅ Enriching BrowserOS node ${node.nodeId} with AI attributes:`, aiElement.aiAttributes);
+            return {
+              ...node,
+              attributes: {
+                ...node.attributes,
+                ...aiElement.aiAttributes
+              }
+            };
+          }
+        }
+        
+        return node;
+      });
+
+      return {
+        ...snapshot,
+        elements: enrichedElements
+      };
+    } catch (error) {
+      console.error(`[BrowserOSAdapter] Error enriching nodes with AI attributes: ${error}`);
+      return snapshot; // Return original snapshot if enrichment fails
     }
   }
 
